@@ -1,0 +1,24 @@
+{
+  "routines": [
+    {
+      "name": "Daily Morning LinkedIn Digest",
+      "schedule": {
+        "type": "daily",
+        "time": "08:30",
+        "weekdays": [0, 1, 2, 3, 4, 5, 6]
+      },
+      "durationMinutes": 30,
+      "prompt": "Check LinkedIn messaging and pending connection invitations using agent_browser (if LinkedIn requests login, 2FA, or a security check, stop immediately and alert the user once). Ingest updates into linkbot, run `linkbot digest --mode morning --json`, check read-only Google Calendar availability for any interview/scheduling threads, and send a concise morning digest covering: (1) urgent/high recruiter & career threads, (2) drafts awaiting approval, (3) pending connection requests, and (4) due follow-ups. Never send messages, accept connections, or publish posts without explicit approval."
+    },
+    {
+      "name": "Afternoon LinkedIn Watch",
+      "schedule": {
+        "type": "daily",
+        "time": "17:30",
+        "weekdays": [0, 1, 2, 3, 4, 5, 6]
+      },
+      "durationMinutes": 30,
+      "prompt": "Check LinkedIn messaging for new unread messages using agent_browser (if LinkedIn requests login, 2FA, or a security check, stop immediately and alert the user once). Ingest updates into linkbot and run `linkbot digest --mode watch --json`. Create draft replies for any urgent or high-priority career/recruiter threads (never send without explicit approval). If `has_important_updates` is false, respond with exactly `NOTHING NEW` so the user is not disturbed."
+    }
+  ]
+}
