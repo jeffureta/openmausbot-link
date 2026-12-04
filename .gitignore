@@ -1,0 +1,16 @@
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+logs/
+.env
+.env.*
+*.local.*
+exports/
+screenshots/
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.DS_Store
