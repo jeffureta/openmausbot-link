@@ -14,6 +14,7 @@ from linkbot.guardrails import GuardrailError
 from linkbot.models import (
     ActionStatus,
     ActionType,
+    BrowserHealthStatus,
     ConnectionStatus,
     FollowUpStatus,
     OpportunityStage,
@@ -209,6 +210,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p_dr_mf.add_argument("action_id")
     p_dr_mf.add_argument("--reason", required=True)
 
+    p_dr_mr = sub_draft.add_parser("mark-retry", parents=[common], help="Schedule transient browser retry.")
+    p_dr_mr.add_argument("action_id")
+    p_dr_mr.add_argument("--reason", required=True)
+
+    p_dr_dr = sub_draft.add_parser("due-retries", parents=[common], help="List retry_pending drafts ready now.")
+    p_dr_dr.add_argument("--now", default=None)
+
     # followup
     p_fu = sub.add_parser("followup", help="Manage follow-up reminders.")
     sub_fu = p_fu.add_subparsers(dest="subcommand", required=True)
@@ -265,6 +273,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_audit = sub.add_parser("audit", parents=[common], help="List recent audit events.")
     p_audit.add_argument("--limit", type=int, default=30)
 
+    # browser
+    p_browser = sub.add_parser("browser", help="Read-only browser health diagnostics.")
+    sub_browser = p_browser.add_subparsers(dest="subcommand", required=True)
+    sub_browser.add_parser("preflight", parents=[common], help="Check RAM pressure, browser status, and stale processes.")
+
     return parser
 
 
@@ -280,6 +293,9 @@ def main(argv: list[str] | None = None) -> int:
             svc = LinkService(store)
             result = _dispatch(svc, store, args)
             _emit(result, as_json=as_json)
+            if args.command == "browser" and args.subcommand == "preflight":
+                if getattr(result, "status", None) == BrowserHealthStatus.BLOCKED:
+                    return 2
             return 0
     except GuardrailError as exc:
         print(f"Guardrail refused: {exc}", file=sys.stderr)
@@ -301,6 +317,10 @@ def _dispatch(svc: LinkService, store: LinkStore, args: argparse.Namespace) -> A
 
     if args.command == "audit":
         return store.list_audit_events(limit=args.limit)
+
+    if args.command == "browser":
+        if args.subcommand == "preflight":
+            return svc.browser_preflight()
 
     if args.command == "thread":
         if args.subcommand == "ingest":
@@ -428,6 +448,10 @@ def _dispatch(svc: LinkService, store: LinkStore, args: argparse.Namespace) -> A
             return svc.mark_executed(args.action_id, step_ref=args.step_ref)
         if args.subcommand == "mark-failed":
             return svc.mark_failed(args.action_id, reason=args.reason)
+        if args.subcommand == "mark-retry":
+            return svc.mark_retry_pending(args.action_id, reason=args.reason)
+        if args.subcommand == "due-retries":
+            return svc.due_retries(now_iso=args.now)
 
     if args.command == "followup":
         if args.subcommand == "add":

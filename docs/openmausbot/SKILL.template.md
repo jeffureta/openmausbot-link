@@ -11,12 +11,21 @@ Always run the local Python engine from `{{WORKSPACE_DIR}}`:
 PYTHONPATH={{WORKSPACE_DIR}} LINKBOT_DATA_DIR={{WORKSPACE_DIR}}/data python3 -m linkbot --json <command>
 ```
 
-## 1. Zero-Browser Status Check
+## 1. Zero-Browser Status & Preflight Check
+Always run preflight **before** opening `agent_browser`:
 ```bash
 PYTHONPATH={{WORKSPACE_DIR}} LINKBOT_DATA_DIR={{WORKSPACE_DIR}}/data python3 -m linkbot status --json
+PYTHONPATH={{WORKSPACE_DIR}} LINKBOT_DATA_DIR={{WORKSPACE_DIR}}/data python3 -m linkbot browser preflight --json
 ```
+- If `status` is **`blocked`** (exit code `2`), do **not** launch Chrome. Report the reason/recommendation once and leave any approved actions in `retry_pending`.
+- If `status` is **`degraded`**, proceed strictly **single-tab** and sequentially (no parallel browser actions).
 
-## 2. Inbox & Connection Sync (via `agent_browser`)
+## 2. Drain Approved Retries & Sync Inbox (via `agent_browser`)
+0. Check for approved actions waiting for a healthy retry:
+   ```bash
+   PYTHONPATH={{WORKSPACE_DIR}} LINKBOT_DATA_DIR={{WORKSPACE_DIR}}/data python3 -m linkbot draft due-retries --json
+   ```
+   For each due retry `D-xxx`, run `linkbot draft authorize D-xxx --json`, execute in `agent_browser`, and mark sent (`mark-sent`). If a transient browser drop occurs, call `linkbot draft mark-retry D-xxx --reason "..." --json` (max 3 attempts within 24h; on exhaustion it becomes `failed` and you alert the user once).
 1. Open `https://www.linkedin.com/messaging/` using `agent_browser_open`.
 2. **Checkpoint Guard**: If the page shows a login form, 2FA prompt, CAPTCHA, or security verification, **stop immediately** and ask the user to sign in manually in Link's browser pane.
 3. Read recent conversation headers and unread messages, then ingest each thread into `linkbot`:
@@ -41,6 +50,8 @@ Only open the profile in `agent_browser` if `needs_briefing` is `true`, then cac
    - Run `linkbot draft authorize D-xxx --json` — **if exit code is non-zero, STOP and report the guardrail refusal.**
    - Execute the action in `agent_browser` and record the step reference:
      `linkbot draft mark-sent D-xxx --step-ref "step N" --json`
+   - If `agent_browser` drops or disconnects mid-action, schedule a bounded retry instead of failing immediately:
+     `linkbot draft mark-retry D-xxx --reason "<error>" --json`
 
 ## 5. LinkedIn Posts & Carousels
 1. Create and validate a post with `linkbot post create` and `linkbot post validate`.

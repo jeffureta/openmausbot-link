@@ -124,14 +124,20 @@ class GuardrailEngine:
         if draft is None:
             raise KeyError(f"Draft not found: {action_id}")
 
-        if draft.status != ActionStatus.APPROVED:
+        now = now_iso or utc_now_iso()
+        now_dt = _parse_iso(now)
+
+        if draft.status == ActionStatus.RETRY_PENDING:
+            if draft.retry_expires_at and now_dt >= _parse_iso(draft.retry_expires_at):
+                raise ApprovalRequiredError(
+                    f"Draft {action_id} retry window expired ({draft.retry_expires_at}). "
+                    "Fresh user approval is required."
+                )
+        elif draft.status != ActionStatus.APPROVED:
             raise ApprovalRequiredError(
                 f"Draft {action_id} is '{draft.status.value}', not 'approved'. "
                 "Explicit user approval is required before execution."
             )
-
-        now = now_iso or utc_now_iso()
-        now_dt = _parse_iso(now)
 
         # Outbound text linting for actions carrying text/note/body
         text_to_lint: str | None = None

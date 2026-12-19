@@ -195,6 +195,32 @@ class TestLinkStore(unittest.TestCase):
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0].event_type, "draft_created")
 
+    def test_schedule_draft_retry_and_list_due_retries(self) -> None:
+        contact = self.store.upsert_contact(full_name="Jamie Chen")
+        draft = self.store.create_draft(
+            action_type=ActionType.REPLY,
+            contact_id=contact.contact_id,
+            thread_id=None,
+            target_ref="th-9",
+            payload={"text": "Happy to chat."},
+        )
+        updated = self.store.schedule_draft_retry(
+            draft.action_id,
+            retry_count=1,
+            next_retry_at="2026-12-19T21:15:00Z",
+            retry_expires_at="2026-12-20T21:00:00Z",
+            reason="browser dropped",
+            now_iso="2026-12-19T21:00:00Z",
+        )
+        self.assertEqual(updated.status, ActionStatus.RETRY_PENDING)
+        self.assertEqual(updated.retry_count, 1)
+        self.assertEqual(updated.max_retries, 3)
+
+        self.assertEqual(self.store.list_due_retries(now_iso="2026-12-19T21:10:00Z"), [])
+        due = self.store.list_due_retries(now_iso="2026-12-19T21:15:00Z")
+        self.assertEqual(len(due), 1)
+        self.assertEqual(due[0].action_id, draft.action_id)
+
 
 if __name__ == "__main__":
     unittest.main()

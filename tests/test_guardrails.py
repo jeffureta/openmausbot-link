@@ -174,6 +174,28 @@ class TestGuardrailEngine(unittest.TestCase):
         self.assertEqual(receipt.remaining_budgets["messages_hour"], 4)
         self.assertEqual(receipt.remaining_budgets["messages_day"], 14)
 
+    def test_authorize_allows_non_expired_retry_pending_and_blocks_expired(self) -> None:
+        draft = self.store.create_draft(
+            action_type=ActionType.REPLY,
+            contact_id=self.contact.contact_id,
+            thread_id=self.thread.thread_id,
+            target_ref="th-1",
+            payload={"text": "Retry me cleanly."},
+        )
+        self.store.schedule_draft_retry(
+            draft.action_id,
+            retry_count=1,
+            next_retry_at="2026-12-04T09:15:00Z",
+            retry_expires_at="2026-12-05T09:00:00Z",
+            reason="transient drop",
+            now_iso="2026-12-04T09:00:00Z",
+        )
+        receipt = self.guardrails.authorize(draft.action_id, now_iso="2026-12-04T09:20:00Z")
+        self.assertEqual(receipt.action_id, draft.action_id)
+
+        with self.assertRaises(ApprovalRequiredError):
+            self.guardrails.authorize(draft.action_id, now_iso="2026-12-05T10:00:00Z")
+
 
 if __name__ == "__main__":
     unittest.main()

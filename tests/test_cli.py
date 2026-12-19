@@ -185,6 +185,37 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(rc_pq, 0)
             self.assertEqual(json.loads(out_pq)["action_type"], "post_publish")
 
+    def test_browser_preflight_and_draft_retry_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "test.db")
+            rc_pf, out_pf, _ = self._run(["--db", db, "browser", "preflight", "--json"])
+            self.assertIn(rc_pf, (0, 2))
+            self.assertIn(json.loads(out_pf)["status"], ("ready", "degraded", "blocked"))
+
+            rc_d, out_d, _ = self._run(
+                [
+                    "--db", db, "--json", "draft", "create",
+                    "--type", "reply",
+                    "--target", "th-cli-retry",
+                    "--text", "Hi, thanks for reaching out.",
+                ]
+            )
+            self.assertEqual(rc_d, 0)
+            did = json.loads(out_d)["action_id"]
+            self._run(["--db", db, "--json", "draft", "approve", did])
+
+            rc_mr, out_mr, _ = self._run(
+                ["--db", db, "--json", "draft", "mark-retry", did, "--reason", "browser dropped"]
+            )
+            self.assertEqual(rc_mr, 0)
+            self.assertEqual(json.loads(out_mr)["status"], "retry_pending")
+
+            rc_dr, out_dr, _ = self._run(
+                ["--db", db, "--json", "draft", "due-retries", "--now", "2099-01-01T00:00:00Z"]
+            )
+            self.assertEqual(rc_dr, 0)
+            self.assertIsInstance(json.loads(out_dr), list)
+
 
 if __name__ == "__main__":
     unittest.main()

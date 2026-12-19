@@ -9,7 +9,8 @@ Zero-dependency **Python 3.15 + SQLite** LinkedIn productivity engine and **Open
   - `models.py` — Canonical domain models and enums (`docs/ubiquitous-language.md`).
   - `store.py` — SQLite repository with short human-friendly IDs (`D-001`, `F-001`, `C-001`, `P-001`) and append-only `audit_log`.
   - `triage.py` — Career & recruiter priority scoring, cold-sales filtering, scheduling intent detection, and prompt-injection flagging.
-  - `guardrails.py` — Strict Draft-First approval gate, rolling hourly/daily rate limits (`15 msgs/day`, `5 msgs/hr`, `10 connections/day`, `2 posts/day`, `12h` recipient cooldown), and outbound text linting.
+  - `browser_health.py` — Read-only macOS memory-pressure, `openmausbot browser status`, and stale-process preflight checker (`ready` | `degraded` | `blocked`).
+  - `guardrails.py` — Strict Draft-First approval gate, bounded deferred auto-retry (`retry_pending`, max 3 attempts / 24h), rolling hourly/daily rate limits (`15 msgs/day`, `5 msgs/hr`, `10 connections/day`, `2 posts/day`, `12h` recipient cooldown), and outbound text linting.
   - `content.py` — Post/carousel validator and `social-posts` visual preview JSON exporter.
   - `service.py` — Application façade coordinating all 6 workflows and quiet/morning digests.
   - `cli.py` — Machine-readable `--json` CLI (`python3 -m linkbot`).
