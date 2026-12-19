@@ -30,7 +30,7 @@ from linkbot.models import (
     TriageCategory,
 )
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def utc_now_iso() -> str:
@@ -109,7 +109,11 @@ CREATE TABLE IF NOT EXISTS draft_actions (
     approved_at TEXT,
     executed_at TEXT,
     execution_step_ref TEXT,
-    failure_reason TEXT
+    failure_reason TEXT,
+    retry_count INTEGER NOT NULL DEFAULT 0,
+    max_retries INTEGER NOT NULL DEFAULT 3,
+    next_retry_at TEXT,
+    retry_expires_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS followups (
@@ -190,6 +194,7 @@ class LinkStore:
     def _init_schema(self) -> None:
         with self._conn:
             self._conn.executescript(_SCHEMA_SQL)
+            self._migrate_v1_to_v2()
             existing = self._conn.execute(
                 "SELECT version FROM schema_migrations WHERE version = ?",
                 (SCHEMA_VERSION,),
@@ -198,6 +203,23 @@ class LinkStore:
                 self._conn.execute(
                     "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
                     (SCHEMA_VERSION, utc_now_iso()),
+                )
+
+    def _migrate_v1_to_v2(self) -> None:
+        cols = {
+            str(r["name"])
+            for r in self._conn.execute("PRAGMA table_info(draft_actions)").fetchall()
+        }
+        alters = [
+            ("retry_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("max_retries", "INTEGER NOT NULL DEFAULT 3"),
+            ("next_retry_at", "TEXT"),
+            ("retry_expires_at", "TEXT"),
+        ]
+        for col_name, col_def in alters:
+            if col_name not in cols:
+                self._conn.execute(
+                    f"ALTER TABLE draft_actions ADD COLUMN {col_name} {col_def}"
                 )
 
     def _next_short_id(self, prefix: str) -> str:
@@ -630,6 +652,10 @@ class LinkStore:
             executed_at=row["executed_at"],
             execution_step_ref=row["execution_step_ref"],
             failure_reason=row["failure_reason"],
+            retry_count=int(row["retry_count"] or 0),
+            max_retries=int(row["max_retries"] or 3),
+            next_retry_at=row["next_retry_at"],
+            retry_expires_at=row["retry_expires_at"],
         )
 
     def create_draft(
@@ -709,7 +735,9 @@ class LinkStore:
                 cur = self._conn.execute(
                     """
                     UPDATE draft_actions
-                    SET payload_json = ?, status = ?, approved_at = NULL, updated_at = ?
+                    SET payload_json = ?, status = ?, approved_at = NULL,
+                        retry_count = 0, next_retry_at = NULL, retry_expires_at = NULL,
+                        updated_at = ?
                     WHERE action_id = ?
                     """,
                     (json.dumps(payload), ActionStatus.PENDING_APPROVAL.value, now, action_id),
@@ -765,6 +793,54 @@ class LinkStore:
                     action_id,
                 ),
             )
+        result = self.get_draft(action_id)
+        assert result is not None
+        return result
+
+    def list_due_retries(self, *, now_iso: str | None = None) -> list[DraftAction]:
+        now = now_iso or utc_now_iso()
+        rows = self._conn.execute(
+            """
+            SELECT * FROM draft_actions
+            WHERE status = 'retry_pending'
+              AND (next_retry_at IS NULL OR next_retry_at <= ?)
+            ORDER BY next_retry_at ASC, created_at ASC
+            """,
+            (now,),
+        ).fetchall()
+        return [self._row_to_draft(r) for r in rows]
+
+    def schedule_draft_retry(
+        self,
+        action_id: str,
+        *,
+        retry_count: int,
+        next_retry_at: str,
+        retry_expires_at: str,
+        reason: str,
+        now_iso: str | None = None,
+    ) -> DraftAction:
+        now = now_iso or utc_now_iso()
+        with self._conn:
+            cur = self._conn.execute(
+                """
+                UPDATE draft_actions
+                SET status = ?, retry_count = ?, next_retry_at = ?,
+                    retry_expires_at = ?, failure_reason = ?, updated_at = ?
+                WHERE action_id = ?
+                """,
+                (
+                    ActionStatus.RETRY_PENDING.value,
+                    retry_count,
+                    next_retry_at,
+                    retry_expires_at,
+                    reason,
+                    now,
+                    action_id,
+                ),
+            )
+            if cur.rowcount == 0:
+                raise KeyError(f"Draft not found: {action_id}")
         result = self.get_draft(action_id)
         assert result is not None
         return result

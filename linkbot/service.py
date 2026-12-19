@@ -6,12 +6,15 @@ from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from linkbot.browser_health import BrowserHealthChecker
 from linkbot.content import ContentEngine, ContentValidationResult
 from linkbot.guardrails import GuardrailEngine, OutboundLintError, lint_outbound_text
 from linkbot.models import (
     ActionStatus,
     ActionType,
     AuthorizationReceipt,
+    BrowserHealthStatus,
+    BrowserPreflightResult,
     ConnectionRequest,
     ConnectionStatus,
     Contact,
@@ -67,6 +70,27 @@ class LinkService:
         self.triage = TriageEngine()
         self.guardrails = GuardrailEngine(store, rate_limits)
         self.content = ContentEngine()
+        self.browser_health = BrowserHealthChecker()
+
+    # ------------------------------------------------------------------
+    # Browser Health & Preflight
+    # ------------------------------------------------------------------
+
+    def browser_preflight(self, *, now_iso: str | None = None) -> BrowserPreflightResult:
+        result = self.browser_health.preflight(now_iso=now_iso)
+        if result.status == BrowserHealthStatus.BLOCKED:
+            self.store.record_audit(
+                "browser_preflight_blocked",
+                "browser",
+                "agent-browser",
+                {
+                    "available_ram_mb": result.available_ram_mb,
+                    "memory_pressure": result.memory_pressure,
+                    "reasons": result.reasons,
+                },
+                now_iso=result.checked_at,
+            )
+        return result
 
     # ------------------------------------------------------------------
     # Status & Digests
@@ -80,6 +104,8 @@ class LinkService:
         ]
         pending_drafts = self.store.list_drafts(status=ActionStatus.PENDING_APPROVAL)
         approved_drafts = self.store.list_drafts(status=ActionStatus.APPROVED)
+        retry_pending = self.store.list_drafts(status=ActionStatus.RETRY_PENDING)
+        due_retries = self.store.list_due_retries(now_iso=now)
         pending_conns = self.store.list_connection_requests(status=ConnectionStatus.PENDING)
         due_followups = self.store.list_due_followups(now_iso=now)
         return {
@@ -88,6 +114,8 @@ class LinkService:
             "urgent_or_high_unread": len(urgent_high),
             "pending_approvals": len(pending_drafts),
             "approved_ready_to_send": len(approved_drafts),
+            "retry_pending": len(retry_pending),
+            "due_retries": len(due_retries),
             "pending_connections": len(pending_conns),
             "due_followups": len(due_followups),
             "budgets": self.guardrails.remaining_budgets(now_iso=now),
@@ -109,9 +137,10 @@ class LinkService:
             c for c in pending_conns if c.priority in (Priority.URGENT, Priority.HIGH)
         ]
         due_followups = self.store.list_due_followups(now_iso=now)
+        due_retries = self.due_retries(now_iso=now)
 
         has_important_updates = bool(
-            important_threads or due_followups or high_conns
+            important_threads or due_followups or high_conns or due_retries
         )
 
         return {
@@ -126,6 +155,7 @@ class LinkService:
                 if t not in important_threads
             ],
             "pending_drafts": [asdict(d) for d in pending_drafts],
+            "due_retries": [asdict(d) for d in due_retries],
             "pending_connections": [asdict(c) for c in pending_conns],
             "due_followups": [asdict(f) for f in due_followups],
         }
@@ -464,6 +494,94 @@ class LinkService:
             "draft_failed", "draft_action", action_id, {"reason": reason}, now_iso=now
         )
         return draft
+
+    def mark_retry_pending(
+        self,
+        action_id: str,
+        *,
+        reason: str,
+        now_iso: str | None = None,
+    ) -> DraftAction:
+        existing = self.store.get_draft(action_id)
+        if existing is None:
+            raise KeyError(f"Draft not found: {action_id}")
+        if existing.status not in (ActionStatus.APPROVED, ActionStatus.RETRY_PENDING):
+            raise ValueError(
+                f"Cannot schedule retry for draft {action_id} in status '{existing.status.value}'."
+            )
+
+        now = now_iso or utc_now_iso()
+        now_dt = _parse_iso(now)
+        next_count = existing.retry_count + 1
+        expires_at = existing.retry_expires_at
+        if not expires_at:
+            base_dt = _parse_iso(existing.approved_at) if existing.approved_at else now_dt
+            expires_at = (base_dt + timedelta(hours=24)).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+        if next_count >= existing.max_retries or now_dt >= _parse_iso(expires_at):
+            failed = self.store.update_draft_status(
+                action_id,
+                ActionStatus.FAILED,
+                failure_reason=f"Retry exhausted ({next_count}/{existing.max_retries}): {reason}",
+                now_iso=now,
+            )
+            # Ensure retry_count reflects the final failed attempt
+            self.store._conn.execute(
+                "UPDATE draft_actions SET retry_count = ? WHERE action_id = ?",
+                (next_count, action_id),
+            )
+            self.store._conn.commit()
+            updated = self.store.get_draft(action_id) or failed
+            self.store.record_audit(
+                "draft_retry_exhausted",
+                "draft_action",
+                action_id,
+                {"retry_count": next_count, "reason": reason},
+                now_iso=now,
+            )
+            return updated
+
+        backoff_minutes = (15, 60, 180)[min(next_count - 1, 2)]
+        next_retry_at = (now_dt + timedelta(minutes=backoff_minutes)).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        scheduled = self.store.schedule_draft_retry(
+            action_id,
+            retry_count=next_count,
+            next_retry_at=next_retry_at,
+            retry_expires_at=expires_at,
+            reason=reason,
+            now_iso=now,
+        )
+        self.store.record_audit(
+            "draft_retry_scheduled",
+            "draft_action",
+            action_id,
+            {"retry_count": next_count, "next_retry_at": next_retry_at, "reason": reason},
+            now_iso=now,
+        )
+        return scheduled
+
+    def due_retries(self, *, now_iso: str | None = None) -> list[DraftAction]:
+        now = now_iso or utc_now_iso()
+        now_dt = _parse_iso(now)
+        active: list[DraftAction] = []
+        for draft in self.store.list_due_retries(now_iso=now):
+            if draft.retry_expires_at and now_dt >= _parse_iso(draft.retry_expires_at):
+                self.store.update_draft_status(
+                    draft.action_id,
+                    ActionStatus.FAILED,
+                    failure_reason=f"Retry window expired ({draft.retry_expires_at}).",
+                    now_iso=now,
+                )
+                self.store.record_audit(
+                    "draft_retry_expired",
+                    "draft_action",
+                    draft.action_id,
+                    {"retry_expires_at": draft.retry_expires_at},
+                    now_iso=now,
+                )
+                continue
+            active.append(draft)
+        return active
 
     # ------------------------------------------------------------------
     # Follow-Ups

@@ -8,7 +8,7 @@
         "weekdays": [0, 1, 2, 3, 4, 5, 6]
       },
       "durationMinutes": 30,
-      "prompt": "Check LinkedIn messaging and pending connection invitations using agent_browser (if LinkedIn requests login, 2FA, or a security check, stop immediately and alert the user once). Ingest updates into linkbot, run `linkbot digest --mode morning --json`, check read-only Google Calendar availability for any interview/scheduling threads, and send a concise morning digest covering: (1) urgent/high recruiter & career threads, (2) drafts awaiting approval, (3) pending connection requests, and (4) due follow-ups. Never send messages, accept connections, or publish posts without explicit approval."
+      "prompt": "First run `linkbot browser preflight --json` and `linkbot draft due-retries --json`. If preflight is `blocked`, do not launch Chrome—send a brief note with the preflight reason and local status. Otherwise (single-tab mode if `degraded`), drain any due approved retries (re-authorizing with `linkbot draft authorize`), then check LinkedIn messaging and pending connection invitations using agent_browser (if LinkedIn requests login, 2FA, or a security check, stop immediately and alert the user once). Ingest updates into linkbot, run `linkbot digest --mode morning --json`, check read-only Google Calendar availability for any interview/scheduling threads, and send a concise morning digest covering: (1) urgent/high recruiter & career threads, (2) drafts awaiting approval or retries, (3) pending connection requests, and (4) due follow-ups. On transient browser drops, call `linkbot draft mark-retry`. Never send messages, accept connections, or publish posts without explicit approval."
     },
     {
       "name": "Afternoon LinkedIn Watch",
@@ -18,7 +18,7 @@
         "weekdays": [0, 1, 2, 3, 4, 5, 6]
       },
       "durationMinutes": 30,
-      "prompt": "Check LinkedIn messaging for new unread messages using agent_browser (if LinkedIn requests login, 2FA, or a security check, stop immediately and alert the user once). Ingest updates into linkbot and run `linkbot digest --mode watch --json`. Create draft replies for any urgent or high-priority career/recruiter threads (never send without explicit approval). If `has_important_updates` is false, respond with exactly `NOTHING NEW` so the user is not disturbed."
+      "prompt": "First run `linkbot browser preflight --json` and `linkbot draft due-retries --json`. If preflight is `blocked`, do not launch Chrome; report briefly only if due retries exist, otherwise respond with exactly `NOTHING NEW`. Otherwise (single-tab mode if `degraded`), drain any due approved retries (re-authorizing with `linkbot draft authorize`), check LinkedIn messaging for new unread messages using agent_browser (if LinkedIn requests login, 2FA, or a security check, stop immediately and alert the user once), ingest updates into linkbot, and run `linkbot digest --mode watch --json`. Create draft replies for any urgent or high-priority career/recruiter threads (never send without explicit approval). On transient browser drops, call `linkbot draft mark-retry`. If `has_important_updates` is false, respond with exactly `NOTHING NEW` so the user is not disturbed."
     }
   ]
 }

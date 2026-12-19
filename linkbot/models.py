@@ -54,10 +54,17 @@ class ActionType(StrEnum):
 class ActionStatus(StrEnum):
     PENDING_APPROVAL = "pending_approval"
     APPROVED = "approved"
+    RETRY_PENDING = "retry_pending"
     REJECTED = "rejected"
     EXECUTED = "executed"
     FAILED = "failed"
     EXPIRED = "expired"
+
+
+class BrowserHealthStatus(StrEnum):
+    READY = "ready"
+    DEGRADED = "degraded"
+    BLOCKED = "blocked"
 
 
 class FollowUpStatus(StrEnum):
@@ -195,6 +202,24 @@ class DraftAction:
     executed_at: str | None
     execution_step_ref: str | None
     failure_reason: str | None
+    retry_count: int = 0
+    max_retries: int = 3
+    next_retry_at: str | None = None
+    retry_expires_at: str | None = None
+
+
+@dataclass(frozen=True)
+class BrowserPreflightResult:
+    """Read-only diagnostic verdict before launching agent-browser."""
+
+    status: BrowserHealthStatus
+    available_ram_mb: int | None
+    memory_pressure: str
+    browser_engine_ready: bool
+    stale_browser_processes: int
+    reasons: list[str] = field(default_factory=list)
+    recommendations: list[str] = field(default_factory=list)
+    checked_at: str = ""
 
 
 @dataclass(frozen=True)

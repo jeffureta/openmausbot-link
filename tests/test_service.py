@@ -155,6 +155,38 @@ class TestLinkService(unittest.TestCase):
         assert updated_post is not None
         self.assertEqual(updated_post.status, PostStatus.PUBLISHED)
 
+    def test_mark_retry_pending_backoff_and_exhaustion(self) -> None:
+        contact = self.store.upsert_contact(full_name="Morgan Lee")
+        draft = self.service.create_draft(
+            action_type=ActionType.REPLY,
+            contact_id=contact.contact_id,
+            target_ref="th-retry",
+            payload={"text": "Thanks Morgan!"},
+        )
+        self.service.approve_draft(draft.action_id, now_iso="2026-12-19T08:00:00Z")
+
+        r1 = self.service.mark_retry_pending(
+            draft.action_id, reason="browser interrupted", now_iso="2026-12-19T08:05:00Z"
+        )
+        self.assertEqual(r1.status, ActionStatus.RETRY_PENDING)
+        self.assertEqual(r1.retry_count, 1)
+        self.assertEqual(r1.next_retry_at, "2026-12-19T08:20:00Z")
+
+        self.assertEqual(self.service.due_retries(now_iso="2026-12-19T08:15:00Z"), [])
+        self.assertEqual(len(self.service.due_retries(now_iso="2026-12-19T08:25:00Z")), 1)
+
+        r2 = self.service.mark_retry_pending(
+            draft.action_id, reason="browser interrupted again", now_iso="2026-12-19T08:25:00Z"
+        )
+        self.assertEqual(r2.status, ActionStatus.RETRY_PENDING)
+        self.assertEqual(r2.retry_count, 2)
+
+        r3 = self.service.mark_retry_pending(
+            draft.action_id, reason="third drop", now_iso="2026-12-19T09:30:00Z"
+        )
+        self.assertEqual(r3.status, ActionStatus.FAILED)
+        self.assertEqual(r3.retry_count, 3)
+
 
 if __name__ == "__main__":
     unittest.main()
